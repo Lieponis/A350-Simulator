@@ -97,7 +97,18 @@ function buildOverpassQuery() {
 out geom;`;
 }
 
-async function fetchFromOverpass() {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Overpass's public instance is shared infrastructure and sometimes answers
+// "at capacity, retry with backoff" (502/503/504, or 429 for rate limiting).
+// Those are worth a few retries; anything else (a bad query, a bad response
+// shape) is not — fail fast and let the fallback below take over.
+const TRANSIENT_STATUS_CODES = new Set([429, 502, 503, 504]);
+const RETRY_DELAYS_MS = [3000, 8000, 15000];
+
+async function fetchFromOverpassOnce() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -118,7 +129,11 @@ async function fetchFromOverpass() {
     });
     if (!response.ok) {
       const snippet = (await response.text().catch(() => '')).slice(0, 300);
-      throw new Error(`Overpass responded with HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`);
+      const error = new Error(
+        `Overpass responded with HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`
+      );
+      error.status = response.status;
+      throw error;
     }
     const json = await response.json();
     if (!Array.isArray(json.elements)) {
@@ -128,6 +143,26 @@ async function fetchFromOverpass() {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function fetchFromOverpass() {
+  let lastError;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return await fetchFromOverpassOnce();
+    } catch (err) {
+      lastError = err;
+      const isTransient = TRANSIENT_STATUS_CODES.has(err.status);
+      const hasRetriesLeft = attempt < RETRY_DELAYS_MS.length;
+      if (!isTransient || !hasRetriesLeft) throw err;
+      const delay = RETRY_DELAYS_MS[attempt];
+      console.warn(
+        `Overpass attempt ${attempt + 1} failed (${err.message.split('\n')[0]}) — retrying in ${delay / 1000}s...`
+      );
+      await sleep(delay);
+    }
+  }
+  throw lastError;
 }
 
 function widthFromTags(tags, fallbackMeters) {
