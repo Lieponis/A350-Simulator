@@ -134,23 +134,41 @@ function getMaterial(kind) {
 }
 
 /**
- * Build a flat ribbon strip of constant width following a multi-point
- * centerline (already projected to scene {x,z} meters). Returns a
- * THREE.BufferGeometry, flat on the XZ plane, normals facing +Y.
+ * Append one way's ribbon quads (constant width along a multi-point
+ * centerline, already projected to scene {x,z} meters) directly into shared
+ * positions/uvs/indices arrays, AND patch every interior vertex of this
+ * way's own polyline.
  *
- * UVs are laid out in real-world meters / TARMAC_TILE_METERS: U runs along
- * the accumulated centerline length, V runs across the strip's width, so
- * the tarmac texture tiles at a consistent physical scale regardless of
- * the ribbon's total length or width.
+ * Why the patching lives here: buildRibbonGeometry used to emit one
+ * independent flat quad per consecutive point pair, each using that
+ * segment's own perpendicular direction. At any bend, the quad ending at a
+ * vertex and the quad starting there use different perpendiculars (the
+ * heading changed), so their corners at the shared point don't line up —
+ * leaving a wedge-shaped gap or overlap (a grass-colored notch cutting into
+ * the pavement at every bend). Rather than proper miter/bevel geometry
+ * (overkill for this low-poly art style and easy to get wrong), we just
+ * drop a small filled triangle patch over whatever wedge is left open,
+ * spanning from the end corners of the segment before the vertex to the
+ * start corners of the segment after it. A little overlap on the outside
+ * of a bend is invisible; the point is there's never a gap on the inside.
+ *
+ * UVs for the ribbon quads are laid out in real-world meters /
+ * TARMAC_TILE_METERS: U runs along the accumulated centerline length, V
+ * runs across the strip's width, so the tarmac texture tiles at a
+ * consistent physical scale regardless of the ribbon's total length or
+ * width. Joint-patch triangles are tiny and only need to avoid looking like
+ * a seam, so they just use world-space (x, z) / TARMAC_TILE_METERS instead
+ * of tracking accumulated length across the patch.
  */
-function buildRibbonGeometry(scenePoints, widthMeters) {
+function appendRibbonWithJoints(scenePoints, widthMeters, positions, uvs, indices) {
   const halfWidth = widthMeters / 2;
-  const positions = [];
-  const uvs = [];
-  const indices = [];
-
   const vSpan = widthMeters / TARMAC_TILE_METERS;
   let uAccum = 0;
+
+  // One entry per segment (scenePoints[i] -> scenePoints[i+1]), recording
+  // the four corners of that segment's quad so interior joints can be
+  // patched once every segment in this way has been emitted.
+  const segCorners = [];
 
   for (let i = 0; i < scenePoints.length - 1; i++) {
     const p0 = scenePoints[i];
@@ -167,11 +185,16 @@ function buildRibbonGeometry(scenePoints, widthMeters) {
 
     const base = positions.length / 3;
 
+    const startLeft = { x: p0.x + nx, z: p0.z + nz };
+    const startRight = { x: p0.x - nx, z: p0.z - nz };
+    const endRight = { x: p1.x - nx, z: p1.z - nz };
+    const endLeft = { x: p1.x + nx, z: p1.z + nz };
+
     // Quad corners: left/right of p0, then left/right of p1.
-    positions.push(p0.x + nx, 0, p0.z + nz); // 0: p0 left
-    positions.push(p0.x - nx, 0, p0.z - nz); // 1: p0 right
-    positions.push(p1.x - nx, 0, p1.z - nz); // 2: p1 right
-    positions.push(p1.x + nx, 0, p1.z + nz); // 3: p1 left
+    positions.push(startLeft.x, 0, startLeft.z);
+    positions.push(startRight.x, 0, startRight.z);
+    positions.push(endRight.x, 0, endRight.z);
+    positions.push(endLeft.x, 0, endLeft.z);
 
     uvs.push(u0, 0);
     uvs.push(u0, vSpan);
@@ -180,7 +203,140 @@ function buildRibbonGeometry(scenePoints, widthMeters) {
 
     indices.push(base, base + 1, base + 2);
     indices.push(base, base + 2, base + 3);
+
+    segCorners.push({ startLeft, startRight, endLeft, endRight });
   }
+
+  // Interior vertices only (not the way's own two endpoints — those are
+  // handled separately, across ways, by appendNodePatch).
+  for (let i = 1; i < segCorners.length; i++) {
+    const prevSeg = segCorners[i - 1];
+    const nextSeg = segCorners[i];
+    appendJointPatch(
+      scenePoints[i],
+      prevSeg.endLeft,
+      nextSeg.startLeft,
+      prevSeg.endRight,
+      nextSeg.startRight,
+      positions,
+      uvs,
+      indices
+    );
+  }
+}
+
+/**
+ * Fill the wedge at one interior vertex: two triangles (one per side of the
+ * centerline), each fanning out from the shared center point to that side's
+ * "before" corner and "after" corner. Winding is chosen to match the ribbon
+ * quads above (same left/right corner convention) so the whole merged
+ * geometry has one consistent face orientation for ensureUpwardNormals to
+ * flip (or not) as a single unit.
+ */
+function appendJointPatch(center, prevEndLeft, nextStartLeft, prevEndRight, nextStartRight, positions, uvs, indices) {
+  const pushVertex = (x, z) => {
+    positions.push(x, 0, z);
+    uvs.push(x / TARMAC_TILE_METERS, z / TARMAC_TILE_METERS);
+    return positions.length / 3 - 1;
+  };
+
+  const c = pushVertex(center.x, center.z);
+  const lA = pushVertex(prevEndLeft.x, prevEndLeft.z);
+  const lB = pushVertex(nextStartLeft.x, nextStartLeft.z);
+  const rA = pushVertex(prevEndRight.x, prevEndRight.z);
+  const rB = pushVertex(nextStartRight.x, nextStartRight.z);
+
+  indices.push(c, lA, lB);
+  indices.push(c, rA, rB);
+}
+
+/**
+ * Fill a junction where two or more ways meet at the same real-world node
+ * (OSM splits ways at intersections, so almost every taxiway/taxiway and
+ * taxiway/runway meeting point is an endpoint of every way involved — see
+ * buildJointIndex below). Rather than matching each way's exact corner
+ * positions, this drops a filled octagon centered on the shared point,
+ * sized to comfortably cover the widest way meeting there: any ribbon of
+ * width w ending at this point has its corners exactly w/2 from the
+ * center, so an octagon with a circumradius of at least that covers it
+ * regardless of which direction the way approaches from.
+ */
+function appendNodePatch(center, radius, positions, uvs, indices) {
+  const sides = 8;
+  const pushVertex = (x, z) => {
+    positions.push(x, 0, z);
+    uvs.push(x / TARMAC_TILE_METERS, z / TARMAC_TILE_METERS);
+    return positions.length / 3 - 1;
+  };
+
+  const c = pushVertex(center.x, center.z);
+  const ring = [];
+  for (let k = 0; k < sides; k++) {
+    const theta = (k / sides) * Math.PI * 2;
+    ring.push(pushVertex(center.x + radius * Math.cos(theta), center.z + radius * Math.sin(theta)));
+  }
+  for (let k = 0; k < sides; k++) {
+    indices.push(c, ring[k], ring[(k + 1) % sides]);
+  }
+}
+
+/**
+ * Index every way's two endpoints by scene position (rounded to sub-mm) so
+ * that endpoints shared by more than one way — i.e. real junctions — can be
+ * found. OSM's "out geom" repeats the exact same lat/lon for a shared node
+ * in every way that references it, and the projector is a pure function of
+ * lat/lon, so the projected positions match exactly; rounding is just a
+ * safety margin.
+ */
+function buildJointIndex(ways) {
+  const map = new Map();
+  const keyOf = (p) => `${p.x.toFixed(3)}|${p.z.toFixed(3)}`;
+
+  for (const way of ways) {
+    const pts = way.scenePoints;
+    if (pts.length < 2) continue;
+    const endpoints = [pts[0], pts[pts.length - 1]];
+    for (const point of endpoints) {
+      const key = keyOf(point);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push({ point, width: way.widthMeters });
+    }
+  }
+  return map;
+}
+
+/**
+ * Build ONE merged BufferGeometry covering every centerline (ribbon) way in
+ * `features` — all of a surface type's ribbon segments plus every joint
+ * patch (interior-vertex and shared-node) appended into the same
+ * positions/indices arrays. This is what lets hundreds of taxiway segments
+ * (EDDF has roughly 600) end up as a single mesh / single material / single
+ * draw call instead of one THREE.Mesh per segment plus one per joint patch.
+ */
+function buildMergedRibbonGeometry(features, project) {
+  const ways = features.map((feature) => ({
+    scenePoints: projectNodes(project, feature.nodes),
+    widthMeters: feature.widthMeters,
+  }));
+
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (const way of ways) {
+    if (way.scenePoints.length < 2) continue;
+    appendRibbonWithJoints(way.scenePoints, way.widthMeters, positions, uvs, indices);
+  }
+
+  const jointIndex = buildJointIndex(ways);
+  for (const entries of jointIndex.values()) {
+    if (entries.length < 2) continue; // not a junction — just one way's free end
+    const widestMeters = Math.max(...entries.map((e) => e.width));
+    const radius = (widestMeters / 2) * 1.1; // +10% so the patch fully covers the seam
+    appendNodePatch(entries[0].point, radius, positions, uvs, indices);
+  }
+
+  if (positions.length === 0) return null;
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -282,12 +438,30 @@ export function buildAerodrome(aerowayData, origin) {
 
   const stats = { runways: 0, taxiways: 0, aprons: 0 };
 
+  // Centerline (ribbon) ways of a surface type are merged into one
+  // BufferGeometry each, with interior-vertex and shared-node joint patches
+  // included, so a whole taxiway network renders as one continuous-looking
+  // mesh instead of hundreds of independently-edged segments. Closed-loop
+  // ("polygon") ways are already filled shapes with no ribbon joints to
+  // patch, so they keep one mesh each, same as before.
+  const runwayCenterlines = [];
+  const runwayPolygons = [];
   for (const runway of aerowayData.runways || []) {
+    (runway.kind === 'polygon' ? runwayPolygons : runwayCenterlines).push(runway);
+  }
+
+  const runwayGeometry = buildMergedRibbonGeometry(runwayCenterlines, project);
+  if (runwayGeometry) {
+    const mesh = makeMesh(runwayGeometry, 'runway');
+    mesh.position.y = RUNWAY_Y;
+    mesh.name = 'runways';
+    group.add(mesh);
+    stats.runways += runwayCenterlines.length;
+  }
+
+  for (const runway of runwayPolygons) {
     const scenePoints = projectNodes(project, runway.nodes);
-    const geometry =
-      runway.kind === 'polygon'
-        ? buildPolygonGeometry(scenePoints)
-        : buildRibbonGeometry(scenePoints, runway.widthMeters);
+    const geometry = buildPolygonGeometry(scenePoints);
     if (!geometry) continue;
     const mesh = makeMesh(geometry, 'runway');
     mesh.position.y = RUNWAY_Y;
@@ -296,9 +470,25 @@ export function buildAerodrome(aerowayData, origin) {
     stats.runways++;
   }
 
+  const taxiwayCenterlines = [];
+  const taxiwayPolygons = [];
   for (const taxiway of aerowayData.taxiways || []) {
+    (taxiway.kind === 'polygon' ? taxiwayPolygons : taxiwayCenterlines).push(taxiway);
+  }
+
+  const taxiwayGeometry = buildMergedRibbonGeometry(taxiwayCenterlines, project);
+  if (taxiwayGeometry) {
+    const mesh = makeMesh(taxiwayGeometry, 'taxiway');
+    mesh.position.y = TAXIWAY_Y;
+    mesh.name = 'taxiways';
+    group.add(mesh);
+    stats.taxiways += taxiwayCenterlines.length;
+  }
+
+  for (const taxiway of taxiwayPolygons) {
     const scenePoints = projectNodes(project, taxiway.nodes);
-    const geometry = buildRibbonGeometry(scenePoints, taxiway.widthMeters);
+    const geometry = buildPolygonGeometry(scenePoints);
+    if (!geometry) continue;
     const mesh = makeMesh(geometry, 'taxiway');
     mesh.position.y = TAXIWAY_Y;
     mesh.name = `taxiway-${taxiway.ref}`;
