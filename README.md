@@ -44,3 +44,7 @@ You do not need this to publish. It is useful for seeing a milestone immediately
 - Platform: standalone in-browser, no backend/server unless something genuinely requires one.
 
 Renderer: Three.js (WebGL). World data: OpenStreetMap (Overpass API) for buildings, OurAirports/OSM aeroway tags for EDDF's runway/taxiway/gate layout.
+
+## 4. Status
+
+**Milestone 1 — scene bootstrap:** done. Opening the live link (or `npm run dev`) shows a flat textured ground plane, a box-mesh placeholder standing in for the A350, sunlight with shadows, and a free orbit camera (drag to rotate, scroll to zoom). Nothing flies yet and there's no real Frankfurt data yet — this milestone only proves the Three.js/Vite pipeline works end to end. The scene is anchored at EDDF's real-world coordinates (50.0379° N, 8.5622° E) as its origin point, ready for real runway and building data in a later milestone.
