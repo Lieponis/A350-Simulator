@@ -254,7 +254,12 @@ function sanityCheck(runways) {
   for (const published of PUBLISHED_RUNWAYS) {
     const match = runways.find((r) => r.ref === published.ref);
     if (!match) {
-      console.warn(`  [MISSING] ${published.ref} — not found in fetched/fallback data`);
+      const actualRefs = runways.map((r) => r.ref).join(', ') || '(none)';
+      console.warn(
+        `  [MISSING] ${published.ref} — not found by exact ref match. ` +
+          `Refs actually present: ${actualRefs} (the geometry is very likely still there ` +
+          `under a different ref/tagging convention — check manually if this matters)`
+      );
       continue;
     }
     const first = match.nodes[0];
