@@ -30,6 +30,12 @@ jobs:
         run: npm install
       - name: Fetch latest EDDF runway/taxiway data from OpenStreetMap
         run: npm run fetch:eddf
+      - name: Save the fetched EDDF data (so it can be pulled back into the repo)
+        uses: actions/upload-artifact@v4
+        with:
+          name: eddf-aeroways-data
+          path: src/data/eddf-aeroways.json
+          retention-days: 14
       - name: Build the sim
         run: npm run build
       - uses: actions/configure-pages@v5
