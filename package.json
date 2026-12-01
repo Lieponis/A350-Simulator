@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "fetch:eddf": "node scripts/fetch-eddf-data.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"

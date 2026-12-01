@@ -1,0 +1,81 @@
+{
+  "source": "ourairports-fallback",
+  "fetchedAt": "2026-12-01T15:18:00.748Z",
+  "origin": {
+    "lat": 50.0379,
+    "lon": 8.5622,
+    "elevationMeters": 111
+  },
+  "runways": [
+    {
+      "id": "fallback-runway-0",
+      "ref": "07C/25C",
+      "surface": "asphalt/concrete",
+      "kind": "centerline",
+      "widthMeters": 60,
+      "nodes": [
+        {
+          "lat": 50.03260040283203,
+          "lon": 8.534629821777344
+        },
+        {
+          "lat": 50.045101165771484,
+          "lon": 8.586979866027832
+        }
+      ]
+    },
+    {
+      "id": "fallback-runway-1",
+      "ref": "07L/25R",
+      "surface": "concrete",
+      "kind": "centerline",
+      "widthMeters": 45.1,
+      "nodes": [
+        {
+          "lat": 50.03710174560547,
+          "lon": 8.497079849243164
+        },
+        {
+          "lat": 50.045799255371094,
+          "lon": 8.533720016479492
+        }
+      ]
+    },
+    {
+      "id": "fallback-runway-2",
+      "ref": "07R/25L",
+      "surface": "concrete",
+      "kind": "centerline",
+      "widthMeters": 45.1,
+      "nodes": [
+        {
+          "lat": 50.02750015258789,
+          "lon": 8.534170150756836
+        },
+        {
+          "lat": 50.04010009765625,
+          "lon": 8.586529731750488
+        }
+      ]
+    },
+    {
+      "id": "fallback-runway-3",
+      "ref": "18/36",
+      "surface": "concrete",
+      "kind": "centerline",
+      "widthMeters": 45.1,
+      "nodes": [
+        {
+          "lat": 50.034154,
+          "lon": 8.525944
+        },
+        {
+          "lat": 49.998493,
+          "lon": 8.526297
+        }
+      ]
+    }
+  ],
+  "taxiways": [],
+  "aprons": []
+}

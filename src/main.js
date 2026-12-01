@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import './style.css';
+import { buildAerodrome } from './world/aerodrome.js';
+import eddfAeroways from './data/eddf-aeroways.json';
 
 // ---------------------------------------------------------------------------
 // A350 Sim — Milestone 1: scene bootstrap
@@ -24,12 +26,11 @@ import './style.css';
 //   longitude  8.5622° E
 //   elevation  ~111 m / 364 ft (above mean sea level)
 //
-// We are NOT doing real geo-projection yet (no lat/lon -> meters
-// conversion). We're just establishing that this point in the code is
-// "EDDF ground zero" so that later milestones — which will replace the
-// placeholder ground plane below with real runway/taxiway geometry, and
-// add real building data — can anchor everything to this same origin
-// without having to re-plan the coordinate system.
+// As of Milestone 2, real lat/lon -> scene-meters conversion exists (see
+// src/world/geo.js) and is used to place the real runway/taxiway geometry
+// below. Everything else in this scene (aircraft placeholder, future
+// building footprints) anchors to this same origin and the same
+// projection, so the coordinate system never needs re-planning.
 const EDDF_ORIGIN = {
   lat: 50.0379,
   lon: 8.5622,
@@ -99,16 +100,15 @@ scene.add(sunLight);
 // time-driven sun angle + sky color transition.
 
 // -----------------------------------------------------------------------
-// Ground plane — flat placeholder, several km across
+// Ground plane — flat grass backdrop, several km across
 // -----------------------------------------------------------------------
-// TODO(milestone: real runway data): this flat plane + procedural texture
-// is a stand-in for Frankfurt's real airport ground. A future milestone
-// replaces this with real runway/taxiway/apron geometry (from OurAirports /
-// OpenStreetMap aviation tags) anchored to EDDF_ORIGIN above, plus
-// OpenStreetMap building footprints for the surrounding skyline.
+// This is still a flat procedural texture (no real terrain/imagery data) —
+// that's unchanged from Milestone 1 and is fine as a distant backdrop. What
+// WAS a placeholder grey "hint" stripe through the middle is now EDDF's
+// real runway/taxiway layout, built below from real OpenStreetMap /
+// OurAirports data. Real building footprints are a separate future
+// milestone.
 function makeGroundTexture() {
-  // Simple procedural grass/concrete checker — good enough for Milestone 1,
-  // no real terrain/imagery data yet.
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -131,11 +131,6 @@ function makeGroundTexture() {
     ctx.fill();
   }
 
-  // a light concrete-colored strip through the middle, as a placeholder
-  // "there will be a runway near here" visual cue
-  ctx.fillStyle = '#9a9a92';
-  ctx.fillRect(0, size / 2 - 14, size, 28);
-
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
@@ -156,6 +151,22 @@ ground.rotation.x = -Math.PI / 2; // lay flat
 ground.position.set(0, 0, 0); // ground sits at EDDF_ORIGIN
 ground.receiveShadow = true;
 scene.add(ground);
+
+// -----------------------------------------------------------------------
+// EDDF runways & taxiways — real geometry, baked from OpenStreetMap /
+// OurAirports data by scripts/fetch-eddf-data.mjs into
+// src/data/eddf-aeroways.json (see that script for how/when it's fetched).
+// -----------------------------------------------------------------------
+const { group: aerodromeGroup, stats: aerodromeStats } = buildAerodrome(
+  eddfAeroways,
+  EDDF_ORIGIN
+);
+scene.add(aerodromeGroup);
+console.log(
+  `EDDF aerodrome: ${aerodromeStats.runways} runway(s), ` +
+    `${aerodromeStats.taxiways} taxiway(s), ${aerodromeStats.aprons} apron(s) ` +
+    `(data source: ${eddfAeroways.source}).`
+);
 
 // -----------------------------------------------------------------------
 // Aircraft placeholder — box mesh standing in for the A350
@@ -252,4 +263,13 @@ function animate() {
 animate();
 
 // Expose for quick debugging in the browser console during development.
-window.__a350sim = { scene, camera, renderer, controls, aircraft, EDDF_ORIGIN };
+window.__a350sim = {
+  scene,
+  camera,
+  renderer,
+  controls,
+  aircraft,
+  EDDF_ORIGIN,
+  aerodromeGroup,
+  aerodromeStats,
+};
