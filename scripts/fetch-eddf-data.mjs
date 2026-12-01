@@ -41,7 +41,11 @@ const EDDF_ORIGIN = { lat: 50.0379, lon: 8.5622, elevationMeters: 111 };
 const BBOX = { south: 50.01, west: 8.5, north: 50.06, east: 8.62 };
 
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
-const FETCH_TIMEOUT_MS = 30000;
+// Generous: the query itself asks Overpass for a 25s server-side budget
+// ([timeout:25] below), but a busy public instance can queue the request
+// for a while before it even starts running, so the client-side timeout
+// needs real headroom beyond that.
+const FETCH_TIMEOUT_MS = 50000;
 
 // Published specs (OurAirports / public AIP data) used only to sanity-check
 // whatever Overpass returns — never used to fabricate geometry.
@@ -152,7 +156,10 @@ async function fetchFromOverpass() {
       return await fetchFromOverpassOnce();
     } catch (err) {
       lastError = err;
-      const isTransient = TRANSIENT_STATUS_CODES.has(err.status);
+      // A client-side abort (our own timeout firing) has no HTTP status —
+      // treat it the same as a transient server-busy response, since a
+      // slow/queued response is exactly what that usually means here.
+      const isTransient = TRANSIENT_STATUS_CODES.has(err.status) || err.name === 'AbortError';
       const hasRetriesLeft = attempt < RETRY_DELAYS_MS.length;
       if (!isTransient || !hasRetriesLeft) throw err;
       const delay = RETRY_DELAYS_MS[attempt];
