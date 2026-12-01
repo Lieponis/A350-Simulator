@@ -101,14 +101,24 @@ async function fetchFromOverpass() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
+    // Overpass's documented POST form is a urlencoded "data" field (not a
+    // raw-text body) — sending a raw body gets a 406 from the public
+    // instance. A descriptive User-Agent is good API etiquette and avoids
+    // being mistaken for an unidentified bot.
+    const body = new URLSearchParams({ data: buildOverpassQuery() });
     const response = await fetch(OVERPASS_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: buildOverpassQuery(),
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'A350-Simulator-fetch-eddf-data/1.0 (github.com/Lieponis/A350-Simulator)',
+      },
+      body: body.toString(),
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(`Overpass responded with HTTP ${response.status}`);
+      const snippet = (await response.text().catch(() => '')).slice(0, 300);
+      throw new Error(`Overpass responded with HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`);
     }
     const json = await response.json();
     if (!Array.isArray(json.elements)) {
