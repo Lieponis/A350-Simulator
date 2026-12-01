@@ -248,11 +248,23 @@ function buildFromFallback() {
   return { runways, taxiways: [], aprons: [] };
 }
 
+/**
+ * OSM doesn't always tag a runway's ref with both ends combined
+ * ("18/36") — EDDF's north-south runway, for example, comes back tagged
+ * just "18". Match on either end of the published slash-separated ref,
+ * not just an exact string match.
+ */
+function refMatches(actualRef, publishedRef) {
+  if (actualRef === publishedRef) return true;
+  const ends = publishedRef.split('/');
+  return ends.includes(actualRef);
+}
+
 /** Compare whatever we ended up with against the published specs and log it. */
 function sanityCheck(runways) {
   console.log('\nSanity check against published EDDF runway specs:');
   for (const published of PUBLISHED_RUNWAYS) {
-    const match = runways.find((r) => r.ref === published.ref);
+    const match = runways.find((r) => refMatches(r.ref, published.ref));
     if (!match) {
       const actualRefs = runways.map((r) => r.ref).join(', ') || '(none)';
       console.warn(
